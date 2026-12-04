@@ -4,8 +4,8 @@
 import type { MusicRelease } from "@/types/release";
 
 export const releaseDataMetadata = {
-  "targetDate": "2026-11-27",
-  "generatedAt": "2026-11-27T00:33:40.845Z",
+  "targetDate": "2026-12-04",
+  "generatedAt": "2026-12-04T08:56:25.526Z",
   "coverRequired": true,
   "spotifyCoverLookupEnabled": true,
   "spotifyArtistImageFallbackEnabled": true,
@@ -19,7 +19,7 @@ export const releaseDataMetadata = {
   "coverQualifiedCount": 0,
   "skippedMissingCoverCount": 0,
   "missingCovers": [],
-  "fetchError": "Reddit: Reddit release post was not found for 2026-11-27. | MusicBrainz: 503 Service Temporarily Unavailable",
+  "fetchError": "Reddit: Reddit release post was not found for 2026-12-04.",
   "sourceCounts": {}
 } as const;
 
