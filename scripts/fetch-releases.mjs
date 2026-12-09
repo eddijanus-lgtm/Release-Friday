@@ -234,8 +234,8 @@ async function fetchJson(url, attempts = 4) {
   return response.json();
 }
 
-async function fetchText(url, attempts = 4) {
-  const response = await fetchResponse(url, { headers: { Accept: "application/atom+xml,text/html;q=0.9" } }, attempts);
+async function fetchText(url, attempts = 4, signal) {
+  const response = await fetchResponse(url, { signal, headers: { Accept: "application/atom+xml,text/html;q=0.9" } }, attempts);
   if (response.status === 404) return null;
   return response.text();
 }
@@ -587,26 +587,71 @@ function parseRedditSingles(entry, targetDate, configuredSourceUrl) {
 }
 
 async function loadRedditCandidates(targetDate) {
-  let config;
-  try {
-    config = JSON.parse(await readFile(REDDIT_SOURCE_FILE, "utf8"));
-  } catch {
+  const config = JSON.parse(await readFile(REDDIT_SOURCE_FILE, "utf8"));
+  const subreddit = config.subreddit || "GermanRap";
+  const subredditUrl = `https://www.reddit.com/r/${encodeURIComponent(subreddit)}`;
+  const expectedTitle = `Die Releases am ${targetDateLabel(targetDate)}`;
+  const hasExpectedTitle = ({ title }) => normalize(title) === normalize(expectedTitle);
+  const postPath = `/r/${subreddit.toLowerCase()}/comments/`;
+  const isPostUrl = (value) => {
+    try {
+      const url = new URL(value);
+      return url.origin === "https://www.reddit.com" && url.pathname.toLowerCase().startsWith(postPath);
+    } catch { return false; }
+  };
+  const errors = [];
+  let foundPost = false;
+  const readFeed = async (label, url) => {
+    try {
+      const xml = await fetchText(url, 1, AbortSignal.timeout(12000));
+      if (xml == null) errors.push(`${label}: HTTP 404`);
+      return parseAtomEntries(xml);
+    } catch (error) {
+      errors.push(`${label}: ${error.message}`);
+      return [];
+    }
+  };
+  const releasesFrom = (entries, postUrl = null) => {
+    for (const entry of entries.filter(hasExpectedTitle)) {
+      foundPost = true;
+      const directUrl = isPostUrl(entry.url) ? entry.url : postUrl;
+      if (!directUrl) continue;
+      const rows = parseRedditSingles({ ...entry, url: directUrl }, targetDate, directUrl);
+      if (rows.length) return rows;
+    }
     return [];
+  };
+
+  const tried = new Set();
+  const readPost = async (url) => {
+    if (!isPostUrl(url)) return [];
+    const feedUrl = redditRssUrl(url);
+    if (tried.has(feedUrl)) return [];
+    tried.add(feedUrl);
+    return releasesFrom(await readFeed("direct post", feedUrl), url);
+  };
+  const override = config.fallbackReleaseDate === targetDate ? config.fallbackPostUrl : null;
+  let rows = await readPost(override);
+  if (rows.length) return rows;
+
+  const feeds = [`${subredditUrl}/new/.rss?limit=25`];
+  const search = new URL(`${subredditUrl}/search.rss`);
+  search.search = new URLSearchParams({ q: `title:"${expectedTitle}"`, restrict_sr: "on", sort: "relevance", limit: "25" });
+  feeds.push(search);
+  for (const [index, feedUrl] of feeds.entries()) {
+    const matches = (await readFeed(index === 0 ? "recent posts" : "date search", feedUrl)).filter(hasExpectedTitle);
+    rows = releasesFrom(matches);
+    if (rows.length) return rows;
+    for (const entry of matches) {
+      rows = await readPost(entry.url);
+      if (rows.length) return rows;
+    }
   }
 
-  const expectedTitle = `Die Releases am ${targetDateLabel(targetDate)}`;
-  const fallbackMatches = config.fallbackReleaseDate === targetDate && config.fallbackPostUrl;
-  const sourceUrl = fallbackMatches
-    ? redditRssUrl(config.fallbackPostUrl)
-    : `https://www.reddit.com/r/${encodeURIComponent(config.subreddit || "GermanRap")}/new/.rss?limit=25`;
-  const xml = await fetchText(sourceUrl);
-  const entries = parseAtomEntries(xml);
-  const entry = entries.find((candidate) => normalize(candidate.title).includes(normalize(expectedTitle)))
-    ?? (fallbackMatches ? entries[0] : null);
-  if (!entry) throw new Error(`Reddit release post was not found for ${targetDate}.`);
-  const releases = parseRedditSingles(entry, targetDate, fallbackMatches ? config.fallbackPostUrl : null);
-  if (releases.length === 0) throw new Error(`Reddit release post contained no parseable singles for ${targetDate}.`);
-  return releases;
+  const detail = errors.length ? ` (${errors.join("; ")})` : "";
+  if (foundPost) throw new Error(`Reddit release post contained no parseable singles for ${targetDate}.${detail}`);
+  if (errors.length) throw new Error(`Could not verify the Reddit release post for ${targetDate}.${detail}`);
+  throw new Error(`Reddit release post was not found for ${targetDate}.`);
 }
 
 async function getSpotifyToken() {
@@ -842,12 +887,13 @@ async function main() {
   const fetchErrors = [];
   const rawCurated = await loadCurated(targetDate);
   let reddit = [];
+  let redditFailed = false;
   let musicBrainz = [];
   let apple = [];
   let storedReleases = null;
 
   try { reddit = await loadRedditCandidates(targetDate); }
-  catch (error) { fetchErrors.push(`Reddit: ${error instanceof Error ? error.message : String(error)}`); }
+  catch (error) { redditFailed = true; fetchErrors.push(`Reddit: ${error instanceof Error ? error.message : String(error)}`); }
 
   const candidates = mergeReleases(rawCurated, reddit);
   try { storedReleases = await loadStoredReleases(targetDate); }
@@ -865,6 +911,9 @@ async function main() {
 
   const merged = mergeReleases(storedReleases ?? [], musicBrainz, apple, coverResolution.qualified);
   const releases = merged.filter((release) => validCoverUrl(release.coverUrl));
+  if (!releases.length && redditFailed) {
+    throw new Error(`No cover-qualified releases for ${targetDate}; preserving the last snapshot. ${fetchErrors.join(" | ")}`);
+  }
   const qualifiedKeys = new Set(releases.map(releaseKey));
   const missingCovers = candidates
     .filter((release) => !qualifiedKeys.has(releaseKey(release)))
@@ -904,6 +953,7 @@ export {
   getSpotifyToken,
   fetchResponse,
   loadStoredReleases,
+  loadRedditCandidates,
   primaryArtistName,
   releaseLookupMarkets,
   searchAppleForRelease,
