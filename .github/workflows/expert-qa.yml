@@ -32,7 +32,9 @@ jobs:
         env:
           DEPLOY_TARGET: github-pages
           NEXT_PUBLIC_EXPERT_QA: "1"
-        run: npm run build
+        run: |
+          node scripts/expert-qa-fixture.mjs
+          npm run build
 
       - name: Prepare local GitHub Pages path
         run: |
