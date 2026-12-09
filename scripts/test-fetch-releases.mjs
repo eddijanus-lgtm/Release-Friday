@@ -8,6 +8,7 @@ const {
   candidatesNeedingCoverLookup,
   getCurrentOrUpcomingFriday,
   loadStoredReleases,
+  loadRedditCandidates,
   primaryArtistName,
   releaseLookupMarkets,
   searchSpotifyArtistImage,
@@ -130,3 +131,46 @@ try {
 }
 
 console.log("Spotify artist image fallback tests passed.");
+const releasePost = "https://www.reddit.com/r/GermanRap/comments/1ybyqa0/die_releases_am_04122026/";
+const releaseTitle = "Die Releases am 04.12.2026";
+const releaseBody = "<p><strong>Singles</strong></p><table><tr><td>Paula Hartmann</td><td>Blick böse</td><td></td></tr></table>";
+const atom = (entries) => `<feed>${entries.map(([title, url, body = ""]) => `<entry><title>${title}</title><link rel="alternate" href="${url}"/><content>${body}</content></entry>`).join("")}</feed>`;
+
+try {
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/r/GermanRap/new/.rss") {
+      return new Response(atom([["Die Releases am 27.11.2026", "https://www.reddit.com/r/GermanRap/comments/1y6569w/die_releases_am_27112026/"]]));
+    }
+    if (url.pathname === "/r/GermanRap/search.rss") {
+      assert.equal(url.searchParams.get("restrict_sr"), "on");
+      assert.equal(url.searchParams.get("q"), 'title:"Die Releases am 04.12.2026"');
+      return new Response(atom([[releaseTitle, releasePost]]));
+    }
+    if (url.pathname.endsWith("/.rss")) return new Response(atom([[releaseTitle, releasePost, releaseBody]]));
+    throw new Error(`Unexpected Reddit URL: ${url}`);
+  };
+  const rows = await loadRedditCandidates("2026-12-04");
+  assert.deepEqual(rows.map(({ artist, title, sourceUrl }) => ({ artist, title, sourceUrl })), [
+    { artist: "Paula Hartmann", title: "Blick böse", sourceUrl: releasePost },
+  ]);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+try {
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    if (url.pathname === "/r/GermanRap/new/.rss") return new Response("", { status: 404 });
+    assert.equal(url.pathname, "/r/GermanRap/search.rss");
+    return new Response(atom([
+      [`${releaseTitle} – Diskussion`, releasePost, releaseBody],
+      [releaseTitle, "https://example.com/comments/wrong", releaseBody],
+    ]));
+  };
+  await assert.rejects(() => loadRedditCandidates("2026-12-04"), /no parseable singles.*recent posts: HTTP 404/);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+console.log("Reddit release lookup tests passed.");
