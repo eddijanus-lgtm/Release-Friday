@@ -13,6 +13,7 @@ const {
   releaseLookupMarkets,
   searchSpotifyArtistImage,
   spotifyRateLimitWaitMs,
+  shouldRunCatalogDiscovery,
 } = await import("./fetch-releases.mjs?artist-image-test");
 const {
   hasInvalidArtistProfileReleaseUrl,
@@ -145,9 +146,9 @@ try {
     if (url.pathname === "/r/GermanRap/search.rss") {
       assert.equal(url.searchParams.get("restrict_sr"), "on");
       assert.equal(url.searchParams.get("q"), 'title:"Die Releases am 04.12.2026"');
-      return new Response(atom([[releaseTitle, releasePost]]));
+      return new Response(atom([[`[Release-Friday] - ${releaseTitle}`, releasePost]]));
     }
-    if (url.pathname.endsWith("/.rss")) return new Response(atom([[releaseTitle, releasePost, releaseBody]]));
+    if (url.pathname.endsWith("/.rss")) return new Response(atom([[`[Release-Friday] - ${releaseTitle}`, releasePost, releaseBody]]));
     throw new Error(`Unexpected Reddit URL: ${url}`);
   };
   const rows = await loadRedditCandidates("2026-12-04");
@@ -174,3 +175,10 @@ try {
 }
 
 console.log("Reddit release lookup tests passed.");
+
+// An empty scheduled recovery can discover independent sources. A cover-only
+// push or manual run must not broaden discovery, nor should a populated issue.
+assert.equal(shouldRunCatalogDiscovery({ discoveryEnabled: false, recoverEmptyIssue: true, coveredCount: 0 }), true);
+assert.equal(shouldRunCatalogDiscovery({ discoveryEnabled: false, recoverEmptyIssue: true, coveredCount: 1 }), false);
+assert.equal(shouldRunCatalogDiscovery({ discoveryEnabled: false, recoverEmptyIssue: false, coveredCount: 0 }), false);
+assert.equal(shouldRunCatalogDiscovery({ discoveryEnabled: true, recoverEmptyIssue: false, coveredCount: 1 }), true);
